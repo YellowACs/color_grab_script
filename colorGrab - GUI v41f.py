@@ -14,7 +14,6 @@ from tkinter import ttk #Import more GUI elements, particularly those for dropdo
 import json #Imports ability to manage JSON files
 
 """Consider replacing blunt background select with popup menu for either screen select or entering rgb/hex values"""
-"""Add color inversion for title over background"""
 
 #Matrix to convert linear adobe RGB to XYZ
 xyz_convert = np.array([
@@ -23,6 +22,56 @@ xyz_convert = np.array([
     [0.0193339,0.119192,0.9503041]
 ])
 xyz_d65 = np.array([0.95047,1.00,1.08883]) #Values considered human extreme color values for XYZ
+
+
+
+def calc_lab(srgb1=None, srgb2=None):
+
+    """math"""
+    # Combines initial and final color values and converts to combined array, /255 linearizes
+    if srgb1 is None and srgb2 is None:
+        raise ValueError("Both sRGB inputs are empty")
+    else:
+        srgb = [srgb1, srgb2]
+        srgb = [item for item in srgb if item is not None]
+        linear_color_srgb = np.array(srgb) / 255
+
+    # Converts linear sRGB to linear Adobe
+    linear_color_adobe = np.where(
+        linear_color_srgb > 0.04045,
+        ((linear_color_srgb + 0.055) / 1.055) ** 2.4,
+        linear_color_srgb / 12.92
+    )
+
+    # Calculates spacial color dimensions
+    xyz = (xyz_convert @ linear_color_adobe.T).T
+
+    # Determines ratio to human perceived dimensions
+    ratios = xyz / xyz_d65
+
+    # Calculates functions for conversion to L*a*b
+    f_ratios = np.where(
+        ratios > 0.008856,
+        ratios ** (1 / 3),
+        7.787 * ratios + (16 / 116)
+    )
+
+    # Converts to L*a*b
+    if srgb1 is not None:
+        l1, a1, b1 = 116 * f_ratios[0, 1] - 16, 500 * (f_ratios[0, 0] - f_ratios[0, 1]), 200 * (
+                f_ratios[0, 1] - f_ratios[0, 2])
+    else:
+        l1, a1, b1 = None, None, None
+    if srgb2 is not None:
+        l2, a2, b2 = 116 * f_ratios[1, 1] - 16, 500 * (f_ratios[1, 0] - f_ratios[1, 1]), 200 * (
+                f_ratios[1, 1] - f_ratios[1, 2])
+    else:
+        l2, a2, b2 = None, None, None
+    """end"""
+
+    returnables = [l1, a1, b1, l2, a2, b2]
+    return [item for item in returnables if item is not None]
+
 
 #Class to run primary functions and variables related to manipulating color values
 class ColorCompareApp:
@@ -152,6 +201,31 @@ class ColorCompareApp:
 
         self.root.resizable(False, False) #Prevents window from being modified on start
 
+    #Takes two srgb inputs and converts them to L*a*b values and compares (2 - 1)
+    def color_compare(self):
+        try:
+            l1, a1, b1, l2, a2, b2 = calc_lab(self.color_srgb_dictionary[1], self.color_srgb_dictionary[2])
+        except (ValueError, TypeError) as e:
+            print(f"Data Error: Lacking suitable comparison colors\n1: {self.color_srgb_dictionary[1]}\n2: {self.color_srgb_dictionary[2]}\n{e}")
+            return
+
+        # Calculates difference in L*a*b value lengths
+        difference = np.sqrt((l2 - l1) ** 2 + (a2 - a1) ** 2 + (b2 - b1) ** 2)
+
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")  # Saves time data entry created
+
+        # Saves to history and most update recent label
+        with open(self.history_directory, 'a') as file:
+            file.write(f'Comparison {
+            self.comparison_order} | {
+            timestamp} | sRGB 1: {
+            self.color_srgb_dictionary[1]} | sRGB 2: {
+            self.color_srgb_dictionary[2]} | HEX 1: {
+            self.color_hex_dictionary[1]} | HEX 2: {
+            self.color_hex_dictionary[2]} | L*a*b Difference: ' + str(difference) + '\n')
+            self.comparison_order += 1
+        self.label.config(text=f"Last Comparison: {np.round(difference, decimals=1)}")
+
     #Function called when dropdown box selection is made
     def on_selection(self, _=None):
         selected = self.combo.get() #Retrieves the user selection
@@ -263,14 +337,23 @@ class ColorCompareApp:
                         self.srgb_box_2.insert(0, f"{r}, {g}, {b}")
                         self.circle_canvas_2.set_color(hex_val)
             elif button_id == "background_button":
-                    r, g, b = screenshot.getpixel((0, 0))
-                    hex_val = f'#{r:02x}{g:02x}{b:02x}'
-                    self.root.configure(bg=hex_val)
-                    self.circle_canvas_1.configure(bg=hex_val)
-                    self.circle_canvas_2.configure(bg=hex_val)
-                    self.label.configure(bg=hex_val)
-                    self.col1_frame.configure(bg=hex_val)
-                    self.col2_frame.configure(bg=hex_val)
+                r, g, b = screenshot.getpixel((0, 0))
+                hex_val = f'#{r:02x}{g:02x}{b:02x}'
+
+                #Calculates the optimal text color based on lightness of the selected color
+                l = calc_lab([r,g,b])[0]
+                if l > 50:
+                    label_color = "black"
+                else:
+                    label_color = "white"
+
+                self.root.configure(bg=hex_val)
+                self.circle_canvas_1.configure(bg=hex_val)
+                self.circle_canvas_2.configure(bg=hex_val)
+                self.label.configure(fg=label_color, bg=hex_val)
+                self.col1_frame.configure(bg=hex_val)
+                self.col2_frame.configure(bg=hex_val)
+
         else:
             self.overlay.destroy()
             self.overlay = None
@@ -321,59 +404,6 @@ class ColorCompareApp:
 
             return False
         return None
-
-    #Takes two srgb inputs and converts them to L*a*b values and compares (2 - 1)
-    def color_compare(self):
-        global xyz_d65, xyz_convert
-
-        try:
-            """math"""
-            #Combines initial and final color values and converts to combined array, /255 linearizes
-            linear_color_srgb = np.array([self.color_srgb_dictionary[1], self.color_srgb_dictionary[2]]) / 255
-
-            #Converts linear sRGB to linear Adobe
-            linear_color_adobe = np.where(
-                linear_color_srgb > 0.04045,
-                ((linear_color_srgb + 0.055) / 1.055) ** 2.4,
-                linear_color_srgb / 12.92
-            )
-
-            #Calculates spacial color dimensions
-            xyz = (xyz_convert @ linear_color_adobe.T).T
-
-            #Determines ratio to human perceived dimensions
-            ratios = xyz / xyz_d65
-
-            #Calculates functions for conversion to L*a*b
-            f_ratios = np.where(
-                ratios > 0.008856,
-                ratios ** (1/3),
-                7.787 * ratios + (16/116)
-            )
-
-            #Converts to L*a*b
-            l1, a1, b1 = 116 * f_ratios[0, 1] - 16, 500 * (f_ratios[0, 0] - f_ratios[0, 1]), 200 * (f_ratios[0, 1] - f_ratios[0, 2])
-            l2, a2, b2 = 116 * f_ratios[1, 1] - 16, 500 * (f_ratios[1, 0] - f_ratios[1, 1]), 200 * (f_ratios[1, 1] - f_ratios[1, 2])
-
-            #Calculates difference in L*a*b value lengths
-            difference = np.sqrt((l2-l1)**2 + (a2-a1)**2 + (b2-b1)**2)
-            """end"""
-
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S") #Saves time data entry created
-
-            #Saves to history and most update recent label
-            with open(self.history_directory, 'a') as file:
-                file.write(f'Comparison {
-                self.comparison_order} | {
-                timestamp} | sRGB 1: {
-                self.color_srgb_dictionary[1]} | sRGB 2: {
-                self.color_srgb_dictionary[2]} | HEX 1: {
-                self.color_hex_dictionary[1]} | HEX 2: {
-                self.color_hex_dictionary[2]} | L*a*b Difference: '+str(difference)+'\n')
-                self.comparison_order += 1
-            self.label.config(text=f"Last Comparison: {np.round(difference, decimals=1)}")
-        except Exception as e:
-            print(f"Data Error: Lacking suitable comparison colors\n1: {self.color_srgb_dictionary[1]}\n2: {self.color_srgb_dictionary[2]}\n{e}")
 
     #Function to run when user presses button to change save location for history files
     def on_history_change(self):
@@ -447,12 +477,8 @@ class ColorCompareApp:
                 self.color_srgb_dictionary[color_id] = rgb
             else:
                 raise ValueError(f'type_id "{type_id}" is not supported. Enter "srgb" or "hex"')
-        except Exception as e:
+        except (ValueError, TypeError) as e:
             print(f"Conversion Error: {e}")
-        #self.combo = ttk.Combobox(self.root, values=self.options, state="readonly")
-        #self.combo.grid(row=0, column=7, padx= 5, pady=5, ipadx=0, ipady=0, sticky="ew")
-        #self.combo.current(0)
-        #self.combo.bind("<<ComboboxSelected>>", self.on_selection)
 
 #Class for text boxes for srgb or hex values
 class ComboBox(ttk.Combobox):
