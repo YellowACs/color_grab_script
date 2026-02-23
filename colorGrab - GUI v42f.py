@@ -302,18 +302,28 @@ class ColorCompareApp:
         if self.select_continue:
             x, y = self.last_mouse_pos #Stores last mouse pos for easy calling
 
-            #Drops transparency to minimal while still being interactable, makes color transparent color, updates
-            self.overlay.attributes("-alpha", 1.0)
-            self.overlay.configure(bg="#000001")
-            self.overlay.update()
+            #Suppresses all mouse inputs from other applications so the mouse can be moved out of the way and avoid hover over affects
+            listener = mouse.Listener(suppress=True)
+            listener.start()
 
-            time.sleep(0.1)
+            try:
 
-            screenshot = ImageGrab.grab(bbox=(x, y, x + 1, y + 1), all_screens=True)
+                #Saves original mouse position then moves mouse out of the way
+                original_position = mouse.Controller().position
+                mouse.Controller().position = (0, 0)
 
-            #Close overlay and remove the previous overlay designation
-            self.overlay.destroy()
-            self.overlay = None
+                #Close overlay and remove the previous overlay designation
+                self.overlay.destroy()
+                self.overlay = None
+
+                time.sleep(0.1)
+
+                screenshot = ImageGrab.grab(bbox=(x, y, x + 1, y + 1), all_screens=True) #Grab screenshot of pixels about mouse
+
+                mouse.Controller().position = original_position #Reset mouse position
+
+            finally:
+                listener.stop() #Stops suppressing regardless of status of try
 
             if button_id == "gen_color_button":
                 #Stores selected color and updates circles
@@ -384,7 +394,6 @@ class ColorCompareApp:
         self.overlay.attributes("-alpha", 0.3)
         self.overlay.configure(bg="gray")
         self.overlay.wm_attributes("-topmost", 1)
-        self.overlay.attributes("-transparentcolor", "#000001") # Defines color which gets ignored by screenshot
 
         #Waits for user to make decision about selecting a new color vs not
         with mouse.Listener(on_click=self.on_mouse_click) as _:
